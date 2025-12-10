@@ -650,7 +650,8 @@ app.get('/', (req, res) => {
             health: '/api/health',
             admin: '/api/admin/login',
             bookings: '/api/bookings',
-            rooms: '/api/rooms'
+            rooms: '/api/rooms',
+            duplicateCheck: '/api/check-duplicate'
         }
     });
 });
