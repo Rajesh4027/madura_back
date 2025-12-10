@@ -312,6 +312,56 @@ app.put('/api/user/update-profile', async (req, res) => {
     }
 });
 
+app.post('/api/check-duplicate', async (req, res) => {
+    try {
+        const { email, phone } = req.body;
+
+        const emailDoc = await Booking.findOne({
+            guestEmail: { $regex: new RegExp(`^${email}$`, "i") }
+        });
+
+        const phoneDoc = await Booking.findOne({ guestPhone: phone });
+
+        // CASE 1: Same email + same phone → ALLOW (return customer)
+        if (emailDoc && phoneDoc && emailDoc.guestPhone === phone) {
+            return res.json({
+                success: true,
+                message: "Returning guest"
+            });
+        }
+
+        // CASE 2: Same email but phone does NOT match → BLOCK
+        if (emailDoc && emailDoc.guestPhone !== phone) {
+            return res.json({
+                success: false,
+                message: "Phone number does not match this email"
+            });
+        }
+
+        // CASE 3: Same phone but email does NOT match → BLOCK
+        if (phoneDoc && phoneDoc.guestEmail.toLowerCase() !== email.toLowerCase()) {
+            return res.json({
+                success: false,
+                message: "Email does not match this phone number"
+            });
+        }
+
+        // CASE 4: Both new → ALLOW
+        return res.json({
+            success: true,
+            message: "New guest"
+        });
+
+    } catch (error) {
+        console.error("Duplicate check error:", error);
+        res.json({
+            success: false,
+            message: "Server error"
+        });
+    }
+});
+
+
 // =====================================================
 // ROUTES - RAZORPAY PAYMENT
 // =====================================================
