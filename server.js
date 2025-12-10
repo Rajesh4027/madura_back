@@ -312,6 +312,9 @@ app.put('/api/user/update-profile', async (req, res) => {
     }
 });
 
+// =====================================================
+// CHECK DUPLICATE EMAIL + PHONE
+// =====================================================
 app.post('/api/check-duplicate', async (req, res) => {
     try {
         const { email, phone } = req.body;
@@ -322,7 +325,7 @@ app.post('/api/check-duplicate', async (req, res) => {
 
         const phoneDoc = await Booking.findOne({ guestPhone: phone });
 
-        // CASE 1: Same email + same phone → ALLOW (return customer)
+        // CASE 1 — same email + same phone → allowed
         if (emailDoc && phoneDoc && emailDoc.guestPhone === phone) {
             return res.json({
                 success: true,
@@ -330,7 +333,7 @@ app.post('/api/check-duplicate', async (req, res) => {
             });
         }
 
-        // CASE 2: Same email but phone does NOT match → BLOCK
+        // CASE 2 — email matches but phone does NOT → block
         if (emailDoc && emailDoc.guestPhone !== phone) {
             return res.json({
                 success: false,
@@ -338,7 +341,7 @@ app.post('/api/check-duplicate', async (req, res) => {
             });
         }
 
-        // CASE 3: Same phone but email does NOT match → BLOCK
+        // CASE 3 — phone matches but email does NOT → block
         if (phoneDoc && phoneDoc.guestEmail.toLowerCase() !== email.toLowerCase()) {
             return res.json({
                 success: false,
@@ -346,7 +349,7 @@ app.post('/api/check-duplicate', async (req, res) => {
             });
         }
 
-        // CASE 4: Both new → ALLOW
+        // CASE 4 — both new → allowed
         return res.json({
             success: true,
             message: "New guest"
@@ -356,7 +359,7 @@ app.post('/api/check-duplicate', async (req, res) => {
         console.error("Duplicate check error:", error);
         res.json({
             success: false,
-            message: "Server error"
+            message: "Server error while checking duplicates"
         });
     }
 });
