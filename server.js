@@ -320,24 +320,6 @@ app.post('/api/check-duplicate', async (req, res) => {
 });
 
 
-
-app.get('/api/check-duplicate', async (req, res) => {
-    res.json({
-        success: true,
-        message: 'Duplicate check endpoint is working!',
-        method: 'GET',
-        note: 'Use POST method with name, email, and phone in request body to check for duplicates',
-        example: {
-            method: 'POST',
-            url: '/api/check-duplicate',
-            body: {
-                name: 'John Doe',
-                email: 'john@example.com',
-                phone: '9876543210'
-            }
-        }
-    });
-});
 // =====================================================
 // ROUTES - USER PANEL
 // =====================================================
@@ -664,18 +646,15 @@ app.get('/', (req, res) => {
     res.json({ 
         message: 'Madura Grandeur API - Vercel Deployment',
         status: 'Running',
-        version: '2.0',
         endpoints: {
             health: '/api/health',
-            test: '/api/test',
             admin: '/api/admin/login',
             bookings: '/api/bookings',
-            rooms: '/api/rooms',
-            duplicateCheck: 'POST /api/check-duplicate'
-        },
-        documentation: 'Visit /api/test for complete endpoint list'
+            rooms: '/api/rooms'
+        }
     });
 });
+
 // =====================================================
 // EXPORT FOR VERCEL
 // =====================================================
