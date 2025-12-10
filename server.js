@@ -49,7 +49,7 @@ app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 // CONFIGURATION
 // =====================================================
 const MONGODB_URI = process.env.MONGODB_URI;
-const JWT_SECRET = process.env.JWT_SECRET || 'your-super-secret-jwt-key';
+const JWT_SECRET = process.env.JWT_SECRET || 'madura-grandeur-super-secret-key-2024-production';
 const PORT = process.env.PORT || 5000;
 
 // Razorpay Instance
