@@ -317,6 +317,8 @@ app.put('/api/user/update-profile', async (req, res) => {
 // =====================================================
 app.post('/api/check-duplicate', async (req, res) => {
     try {
+        await connectToDatabase();  // IMPORTANT!!
+
         const { email, phone } = req.body;
 
         const emailDoc = await Booking.findOne({
