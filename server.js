@@ -1,6 +1,6 @@
 /* ============================================================
-   VERCEL-OPTIMIZED MONGODB SERVER
-   Production-ready with CORS for Netlify frontend
+   VERCEL-OPTIMIZED MONGODB SERVER WITH WEBSOCKET
+   Real-time updates using Socket.IO
 ============================================================ */
 
 require('dotenv').config();
@@ -10,8 +10,11 @@ const jwt = require('jsonwebtoken');
 const Razorpay = require('razorpay');
 const crypto = require('crypto');
 const cors = require('cors');
+const http = require('http');
+const socketIO = require('socket.io');
 
 const app = express();
+const server = http.createServer(app);
 
 // =====================================================
 // CORS CONFIGURATION FOR NETLIFY
@@ -25,19 +28,89 @@ const allowedOrigins = [
 
 app.use(cors({
     origin: function(origin, callback) {
-        // Allow requests with no origin (mobile apps, Postman, etc.)
         if (!origin) return callback(null, true);
-        
         if (allowedOrigins.indexOf(origin) !== -1) {
             callback(null, true);
         } else {
-            callback(null, true); // Allow all in production, or restrict as needed
+            callback(null, true);
         }
     },
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization']
 }));
+
+// =====================================================
+// SOCKET.IO CONFIGURATION
+// =====================================================
+const io = socketIO(server, {
+    cors: {
+        origin: allowedOrigins,
+        methods: ["GET", "POST"],
+        credentials: true
+    },
+    transports: ['websocket', 'polling']
+});
+
+// Store connected clients
+const connectedClients = new Map();
+
+// Socket.IO connection handler
+io.on('connection', (socket) => {
+    console.log('✅ Client connected:', socket.id);
+    
+    // Store client connection
+    connectedClients.set(socket.id, {
+        socket: socket,
+        connectedAt: new Date()
+    });
+    
+    // Handle authentication
+    socket.on('authenticate', (data) => {
+        if (data.token) {
+            try {
+                const decoded = jwt.verify(data.token, JWT_SECRET);
+                socket.userId = decoded.id;
+                socket.userEmail = decoded.email;
+                socket.isAdmin = true;
+                console.log('✅ Admin authenticated:', socket.userEmail);
+                socket.emit('authenticated', { success: true });
+            } catch (error) {
+                console.log('❌ Authentication failed:', error.message);
+                socket.emit('authenticated', { success: false });
+            }
+        }
+    });
+    
+    // Handle disconnection
+    socket.on('disconnect', () => {
+        console.log('❌ Client disconnected:', socket.id);
+        connectedClients.delete(socket.id);
+    });
+    
+    // Ping/pong for connection health
+    socket.on('ping', () => {
+        socket.emit('pong');
+    });
+});
+
+// Helper function to broadcast to all clients
+function broadcastToAll(event, data) {
+    io.emit(event, data);
+    console.log(`📡 Broadcast: ${event} to ${connectedClients.size} clients`);
+}
+
+// Helper function to broadcast to admin clients only
+function broadcastToAdmins(event, data) {
+    let adminCount = 0;
+    connectedClients.forEach((client) => {
+        if (client.socket.isAdmin) {
+            client.socket.emit(event, data);
+            adminCount++;
+        }
+    });
+    console.log(`📡 Broadcast to admins: ${event} to ${adminCount} admins`);
+}
 
 // =====================================================
 // MIDDLEWARE
@@ -80,7 +153,6 @@ async function connectToDatabase() {
         isConnected = db.connections[0].readyState === 1;
         console.log('✅ MongoDB Connected Successfully');
         
-        // Create default admin after connection
         await createDefaultAdmin();
     } catch (err) {
         console.error('❌ MongoDB Connection Error:', err);
@@ -158,6 +230,18 @@ async function decreaseRoomAvailability(roomType) {
             rooms.updatedAt = new Date();
             await rooms.save();
             console.log(`✅ Room availability decreased: ${roomType} = ${rooms[roomType]}`);
+            
+            // Broadcast room availability update
+            broadcastToAll('room_availability_updated', {
+                roomType,
+                newCount: rooms[roomType],
+                rooms: {
+                    standard: rooms.standard,
+                    deluxe: rooms.deluxe,
+                    suite: rooms.suite
+                }
+            });
+            
             return { success: true, newCount: rooms[roomType] };
         }
         return { success: false, message: 'No rooms available' };
@@ -177,6 +261,18 @@ async function increaseRoomAvailability(roomType) {
         rooms.updatedAt = new Date();
         await rooms.save();
         console.log(`✅ Room availability increased: ${roomType} = ${rooms[roomType]}`);
+        
+        // Broadcast room availability update
+        broadcastToAll('room_availability_updated', {
+            roomType,
+            newCount: rooms[roomType],
+            rooms: {
+                standard: rooms.standard,
+                deluxe: rooms.deluxe,
+                suite: rooms.suite
+            }
+        });
+        
         return { success: true, newCount: rooms[roomType] };
     } catch (error) {
         console.error('Error increasing room availability:', error);
@@ -286,6 +382,14 @@ app.put('/api/user/cancel-booking/:id', async (req, res) => {
         booking.status = 'cancelled';
         booking.cancelledDate = new Date();
         await booking.save();
+        
+        // Broadcast booking cancellation
+        broadcastToAdmins('booking_cancelled', {
+            bookingId: booking.bookingId,
+            guestEmail: booking.guestEmail,
+            roomType: booking.roomType
+        });
+        
         res.json({ success: true, booking });
     } catch (error) {
         console.error('Cancel booking error:', error);
@@ -336,6 +440,15 @@ app.post("/api/payment/create-order", async (req, res) => {
         const order = await razorpay.orders.create(options);
         const booking = new Booking({ ...bookingData, razorpayOrderId: order.id, status: 'pending', paymentStatus: 'pending' });
         await booking.save();
+        
+        // Broadcast new pending booking
+        broadcastToAdmins('booking_pending', {
+            bookingId: booking.bookingId,
+            guestName: booking.guestName,
+            roomType: booking.roomType,
+            totalAmount: booking.totalAmount
+        });
+        
         res.json({ success: true, order, bookingId: booking.bookingId });
     } catch (err) {
         console.error('Create order error:', err);
@@ -376,6 +489,18 @@ app.post("/api/payment/verify-payment", async (req, res) => {
                     });
                     await guest.save();
                 }
+                
+                // Broadcast confirmed booking to all admins
+                broadcastToAdmins('booking_confirmed', {
+                    bookingId: booking.bookingId,
+                    guestName: booking.guestName,
+                    guestEmail: booking.guestEmail,
+                    roomType: booking.roomType,
+                    totalAmount: booking.totalAmount,
+                    checkIn: booking.checkIn,
+                    checkOut: booking.checkOut
+                });
+                
                 res.json({ success: true, booking: booking });
             } else {
                 res.status(404).json({ success: false, message: 'Booking not found' });
@@ -427,6 +552,13 @@ app.put('/api/bookings/:id', verifyToken, async (req, res) => {
     try {
         await connectToDatabase();
         const booking = await Booking.findByIdAndUpdate(req.params.id, { status: req.body.status }, { new: true });
+        
+        // Broadcast booking status update
+        broadcastToAdmins('booking_updated', {
+            bookingId: booking.bookingId,
+            status: booking.status
+        });
+        
         res.json({ success: true, booking });
     } catch (error) {
         console.error('Update booking error:', error);
@@ -437,7 +569,19 @@ app.put('/api/bookings/:id', verifyToken, async (req, res) => {
 app.delete('/api/bookings/:id', verifyToken, async (req, res) => {
     try {
         await connectToDatabase();
+        const booking = await Booking.findById(req.params.id);
+        
+        if (booking && booking.status === 'confirmed') {
+            await increaseRoomAvailability(booking.roomType);
+        }
+        
         await Booking.findByIdAndDelete(req.params.id);
+        
+        // Broadcast booking deletion
+        broadcastToAdmins('booking_deleted', {
+            bookingId: booking?.bookingId
+        });
+        
         res.json({ success: true, message: 'Booking deleted' });
     } catch (error) {
         console.error('Delete booking error:', error);
@@ -468,6 +612,15 @@ app.post('/api/bookings', async (req, res) => {
             });
             await guest.save();
         }
+        
+        // Broadcast new booking (for QR payments)
+        broadcastToAdmins('booking_confirmed', {
+            bookingId: booking.bookingId,
+            guestName: booking.guestName,
+            roomType: booking.roomType,
+            totalAmount: booking.totalAmount
+        });
+        
         res.json({ success: true, booking });
     } catch (error) {
         console.error('Create booking error:', error);
@@ -521,6 +674,16 @@ app.put('/api/rooms', verifyToken, async (req, res) => {
             rooms.updatedAt = new Date();
         }
         await rooms.save();
+        
+        // Broadcast room availability update
+        broadcastToAll('room_availability_updated', {
+            rooms: {
+                standard: rooms.standard,
+                deluxe: rooms.deluxe,
+                suite: rooms.suite
+            }
+        });
+        
         res.json({ success: true, rooms });
     } catch (error) {
         console.error('Update rooms error:', error);
@@ -553,6 +716,17 @@ app.get('/api/stats', verifyToken, async (req, res) => {
 });
 
 // =====================================================
+// WEBSOCKET STATUS ENDPOINT
+// =====================================================
+app.get('/api/websocket/status', (req, res) => {
+    res.json({
+        success: true,
+        connectedClients: connectedClients.size,
+        serverTime: new Date()
+    });
+});
+
+// =====================================================
 // HEALTH CHECK
 // =====================================================
 app.get('/api/health', async (req, res) => {
@@ -564,8 +738,9 @@ app.get('/api/health', async (req, res) => {
         const rooms = await RoomAvailability.findOne();
         res.json({ 
             success: true, 
-            message: 'Server running on Vercel!',
+            message: 'Server running with WebSocket!',
             mongodb: mongoose.connection.readyState === 1 ? 'Connected' : 'Disconnected',
+            websocket: `${connectedClients.size} clients connected`,
             razorpay: 'Configured',
             stats: { admins: adminCount, bookings: bookingCount, guests: guestCount },
             roomAvailability: rooms || { standard: 0, deluxe: 0, suite: 0 }
@@ -578,13 +753,15 @@ app.get('/api/health', async (req, res) => {
 // Root route
 app.get('/', (req, res) => {
     res.json({ 
-        message: 'Madura Grandeur API - Vercel Deployment',
+        message: 'Madura Grandeur API - WebSocket Enabled',
         status: 'Running',
+        websocket: `${connectedClients.size} clients connected`,
         endpoints: {
             health: '/api/health',
             admin: '/api/admin/login',
             bookings: '/api/bookings',
-            rooms: '/api/rooms'
+            rooms: '/api/rooms',
+            websocketStatus: '/api/websocket/status'
         }
     });
 });
@@ -596,8 +773,13 @@ module.exports = app;
 
 // Start server for local development
 if (require.main === module) {
-    app.listen(PORT, () => {
-        console.log(`Server running on port ${PORT}`);
+    server.listen(PORT, () => {
+        console.log(`🚀 Server running on port ${PORT}`);
+        console.log(`📡 WebSocket enabled`);
         connectToDatabase();
     });
 }
+
+// Export server for Vercel
+module.exports.io = io;
+module.exports.server = server;
