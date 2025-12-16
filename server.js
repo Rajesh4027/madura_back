@@ -17,10 +17,8 @@ const app = express();
 // CORS CONFIGURATION FOR NETLIFY
 // =====================================================
 const allowedOrigins = [
-    'https://maduragrandeur.netlify.app',
-    'http://localhost:3000',
-    'http://127.0.0.1:5500',
-    'http://localhost:5500'
+    'https://maduragrandeur12.netlify.app',
+    
 ];
 
 app.use(cors({
